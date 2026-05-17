@@ -1,0 +1,144 @@
+# ─────────────────────────────────────────
+# Python
+# ─────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+*.pyd
+.Python
+*.egg
+*.egg-info/
+dist/
+build/
+eggs/
+parts/
+var/
+sdist/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
+.installed.cfg
+lib/
+lib64/
+MANIFEST
+
+# ─────────────────────────────────────────
+# Virtual Environment
+# ─────────────────────────────────────────
+venv/
+env/
+ENV/
+.venv/
+.env_backup
+Pipfile.lock
+
+# ─────────────────────────────────────────
+# Environment Variables (NEVER commit these)
+# ─────────────────────────────────────────
+.env
+.env.local
+.env.development
+.env.production
+.env.test
+*.env
+
+# ─────────────────────────────────────────
+# Agent Runtime Files
+# ─────────────────────────────────────────
+agent_files/          # files written by the agent at runtime
+agent_memory.db       # SQLite checkpointer state
+agent_memory.db-shm
+agent_memory.db-wal
+*.db
+*.db-shm
+*.db-wal
+
+# ─────────────────────────────────────────
+# LangSmith / LangChain cache
+# ─────────────────────────────────────────
+.langchain/
+.langsmith/
+langchain_cache/
+
+# ─────────────────────────────────────────
+# IDE & Editor
+# ─────────────────────────────────────────
+.vscode/
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+*.swp
+*.swo
+.history/
+
+# ─────────────────────────────────────────
+# OS Files
+# ─────────────────────────────────────────
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+
+# Windows
+Thumbs.db
+Thumbs.db:encryptionkey
+ehthumbs.db
+ehthumbs_vista.db
+Desktop.ini
+$RECYCLE.BIN/
+*.lnk
+
+# Linux
+*~
+
+# ─────────────────────────────────────────
+# Logs
+# ─────────────────────────────────────────
+*.log
+logs/
+log/
+
+# ─────────────────────────────────────────
+# Testing & Coverage
+# ─────────────────────────────────────────
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+coverage.xml
+*.cover
+*.py,cover
+nosetests.xml
+test-results/
+
+# ─────────────────────────────────────────
+# Jupyter Notebooks (if any)
+# ─────────────────────────────────────────
+.ipynb_checkpoints/
+*.ipynb
+
+# ─────────────────────────────────────────
+# Streamlit
+# ─────────────────────────────────────────
+.streamlit/secrets.toml   # Streamlit secrets — never commit
+
+# ─────────────────────────────────────────
+# Misc
+# ─────────────────────────────────────────
+*.bak
+*.tmp
+*.temp
+*.orig
+.cache/
+tmp/
+temp/
