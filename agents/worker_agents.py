@@ -1,4 +1,5 @@
 import sys, os
+
 sys.stdout.reconfigure(encoding='utf-8')
 sys.path.append(os.path.dirname(os.path.dirname(__file__)))
 
@@ -29,6 +30,15 @@ class WorkerState(TypedDict):
     result:    str    # final result returned to orchestrator
     agent_name: str   # which worker this is
 
+
+def create_llm_with_retry(model: str):
+    """Creates an LLM that auto-retries on 529 overload errors."""
+    llm = ChatAnthropic(
+        model=model,
+        max_retries=3,          # retry up to 3 times
+        timeout=60,             # wait up to 60s per request
+    )
+    return llm
 # ─────────────────────────────────────────
 # Generic Worker Builder
 # ─────────────────────────────────────────
@@ -39,7 +49,8 @@ def build_worker_agent(
 ):
     """Factory that builds a specialized worker agent graph."""
 
-    llm = ChatAnthropic(model=WORKER_MODEL)
+    llm = create_llm_with_retry(WORKER_MODEL)
+    
     llm_with_tools = llm.bind_tools(tools)
 
     @traceable(name=f"{agent_name} - Reasoning")
@@ -105,13 +116,21 @@ Always confirm what action you took and what file was affected.
 Return the file content or confirmation of the operation."""
 )
 
+
 api_agent = build_worker_agent(
     agent_name="API Agent",
     tools=[call_rest_api],
     system_prompt="""You are a specialized REST API agent.
-Your ONLY job is to make API calls and return parsed results.
-Always return the relevant data from the API response clearly.
-If the API call fails, explain why."""
+Your ONLY job is to make API calls and return clearly parsed results.
+
+STRICT RULES:
+- ALWAYS make the API call — never assume data is unavailable
+- NEVER return raw JSON — always extract and present key fields clearly
+- For GitHub repos ALWAYS explicitly state the star count as a number
+- If a field exists in the response, you MUST include it in your answer
+- Format your response as clean readable text, not JSON
+- Example good response: "The LangGraph repo has 11,453 stars, 1,893 forks, and is written in Python."
+- Example bad response: "The star count was not explicitly provided in the results." """
 )
 
 

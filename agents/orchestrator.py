@@ -41,39 +41,47 @@ class OrchestratorState(TypedDict):
 # ─────────────────────────────────────────
 # Orchestrator LLM
 # ─────────────────────────────────────────
-orchestrator_llm = ChatAnthropic(model=ORCHESTRATOR_MODEL)
+def create_llm_with_retry(model: str):
+    """Creates an LLM that auto-retries on 529 overload errors."""
+    llm = ChatAnthropic(
+        model=model,
+        max_retries=3,          # retry up to 3 times
+        timeout=60,             # wait up to 60s per request
+    )
+    return llm
 
-ORCHESTRATOR_SYSTEM = """You are a master orchestrator agent managing a team of specialized agents:
+orchestrator_llm = create_llm_with_retry(ORCHESTRATOR_MODEL)
 
-1. SEARCH AGENT  — searches the web for current information
-2. FILE AGENT    — reads and writes files
-3. API AGENT     — makes REST API calls
+# With this — use Haiku for planning simple tasks, Sonnet for complex ones
+orchestrator_llm_fast   = ChatAnthropic(
+    model=os.getenv("WORKER_MODEL"),        # Haiku — fast planning
+    max_retries=3,
+    timeout=60,
+)
+orchestrator_llm_strong = ChatAnthropic(
+    model=os.getenv("ORCHESTRATOR_MODEL"),  # Sonnet — complex synthesis
+    max_retries=3,
+    timeout=60,
+)
 
-Your job:
-1. PLAN  — break the user request into clear sequential steps
-2. DELEGATE — assign each step to the right agent
-3. SYNTHESIZE — combine all results into a final answer
 
-When planning, respond ONLY with valid JSON in this exact format:
+ORCHESTRATOR_SYSTEM = """You are an orchestrator managing these agents:
+1. search_agent  — web search
+2. file_agent    — read/write files  [requires_approval: true for writes]
+3. api_agent     — REST API calls    [requires_approval: true]
+
+STRICT RULES:
+- Use MINIMUM steps needed — if search alone answers it, use 1 step
+- Only add file_agent if user explicitly asks to save something
+- Only add api_agent if user gives a specific URL to call
+- Maximum 3 steps total
+
+Respond ONLY with JSON:
 {
   "plan": [
-    {
-      "step": 1,
-      "agent": "search_agent",
-      "task": "search for X",
-      "requires_approval": false
-    },
-    {
-      "step": 2,
-      "agent": "file_agent",
-      "task": "save the results to file X",
-      "requires_approval": true
-    }
+    {"step": 1, "agent": "search_agent", "task": "...", "requires_approval": false}
   ]
-}
-
-Agent names must be exactly: search_agent, file_agent, api_agent
-Set requires_approval=true for: file writes, api calls, append operations."""
+}"""
 
 
 # ─────────────────────────────────────────
@@ -85,7 +93,7 @@ def plan_node(state: OrchestratorState):
     """Orchestrator creates a step-by-step plan."""
     print(f"\n[ORCHESTRATOR] Planning task...")
 
-    response = orchestrator_llm.invoke([
+    response = orchestrator_llm_fast.invoke([
         SystemMessage(content=ORCHESTRATOR_SYSTEM),
         HumanMessage(content=f"Create a plan for this request: {state['user_input']}")
     ])
@@ -210,30 +218,60 @@ def hitl_node(state: OrchestratorState):
 
 @traceable(name="Orchestrator - Synthesize")
 def synthesize_node(state: OrchestratorState):
-    """Orchestrator combines all step results into a final answer."""
-    print(f"\n[ORCHESTRATOR] Synthesizing results...")
 
-    results_text = "\n".join(state["step_results"])
+    step_results = state["step_results"]
+    results_text = "\n".join(step_results)
 
-    response = orchestrator_llm.invoke([
-        SystemMessage(content="You are a helpful assistant. Synthesize the results from your agents into a clear, well-structured final answer for the user."),
-        HumanMessage(content=f"""
-Original request: {state['user_input']}
+    if len(step_results) == 1 and "REJECTED" not in step_results[0]:
+        print(f"\n[ORCHESTRATOR] Single step — synthesizing with Haiku...")
+        model   = orchestrator_llm_fast
+        sys_msg = """You are a helpful assistant presenting agent results to a user.
+RULES:
+- Present ALL specific data points, numbers, and facts from the agent result
+- Never omit numeric values like counts, statistics, or measurements
+- Keep the same facts but present them in clean readable prose
+- Do not add information not in the agent result
+- Do not say things like 'based on the agent result' or mention internal tools"""
 
-Results from agents:
+        user_msg = f"""User asked: {state['user_input']}
+
+Agent found this data:
 {results_text}
 
-Please provide a clear, comprehensive final answer.
-""")
+Present this data clearly to the user. Include ALL numbers and facts."""
+
+    else:
+        print(f"\n[ORCHESTRATOR] Multi step — synthesizing with Sonnet...")
+        model   = orchestrator_llm_strong
+
+        # ── Key change: tell Sonnet to narrate what was done ──
+        sys_msg = """You are a helpful assistant summarizing what your agent team did and found.
+RULES:
+- Briefly state what actions were taken (searched, saved, called API)
+- Present ALL facts, data, and findings from the results
+- Confirm any file saves or API calls that were completed
+- Never mention internal agent names (say 'I searched' not 'search_agent did')
+- Never mention tool names
+- Be factual — only report what the agents actually found and did"""
+
+        user_msg = f"""User asked: {state['user_input']}
+
+What the agents did and found:
+{results_text}
+
+Write a response that:
+1. Confirms what actions were completed (search, file save, API call)
+2. Presents all the findings clearly
+3. Sounds like a single helpful assistant speaking to the user"""
+
+    response = model.invoke([
+        SystemMessage(content=sys_msg),
+        HumanMessage(content=user_msg),
     ])
 
     final_answer = response.content
     print(f"\n[FINAL ANSWER]\n{final_answer}")
-
-    return {
-        "final_answer": final_answer,
-        "messages":     [response],
-    }
+    return {"final_answer": final_answer, "messages": [response]}
 
 
 # ─────────────────────────────────────────
