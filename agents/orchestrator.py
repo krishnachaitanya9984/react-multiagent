@@ -146,6 +146,8 @@ def execute_step_node(state: OrchestratorState):
     plan         = state["plan"]
     current_step = state["current_step"]
 
+    print(f"[execute] running step {current_step} of {len(plan)}")
+
     if current_step >= len(plan):
         return {}
 
@@ -156,17 +158,20 @@ def execute_step_node(state: OrchestratorState):
         "api_agent":    (api_agent,    "API Agent"),
     }
 
-    agent_key  = step["agent"]
-    agent, name = agent_map.get(agent_key, (search_agent, "Search Agent"))
+    agent_key       = step["agent"]
+    agent, name     = agent_map.get(agent_key, (search_agent, "Search Agent"))
 
     result = run_worker(agent, name, step["task"])
 
-    return {
-        "step_results": state["step_results"] + [f"Step {step['step']} ({name}): {result}"],
-        "current_step": current_step + 1,
-        "hitl_decision": "",
-    }
+    updated_results = state.get("step_results", []) + [
+        f"Step {step['step']} ({name}): {result}"
+    ]
 
+    return {
+        "step_results": updated_results,
+        "current_step": current_step + 1,   # ← increment AFTER execution
+        "hitl_decision": "",                # ← clear decision after use
+    }
 
 @traceable(name="HITL Approval - Orchestrator")
 def hitl_node(state: OrchestratorState):
@@ -188,33 +193,64 @@ def hitl_node(state: OrchestratorState):
         parts  = decision_str.split(" ", 1)
         reason = parts[1] if len(parts) > 1 else "No reason given"
 
+        try:
+            ls_client.create_run(
+                id=uuid.uuid4(),
+                name="HITL Decision",
+                run_type="tool",
+                inputs={"step": step},
+                outputs={"decision": "rejected", "reason": reason},
+                project_name=os.getenv("LANGCHAIN_PROJECT"),
+            )
+        except Exception:
+            pass
+
+        return {
+            "hitl_decision":    "rejected",
+            "rejection_reason": reason,
+            "step_results": state.get("step_results", []) + [
+                f"Step {step['step']} ({step['agent']}): REJECTED — {reason}"
+            ],
+            "current_step": current_step + 1,  # skip step
+        }
+
+    # ── Approved ──────────────────────────────────────
+    try:
         ls_client.create_run(
             id=uuid.uuid4(),
             name="HITL Decision",
             run_type="tool",
             inputs={"step": step},
-            outputs={"decision": "rejected", "reason": reason},
+            outputs={"decision": "approved"},
             project_name=os.getenv("LANGCHAIN_PROJECT"),
         )
-        return {
-            "hitl_decision":    "rejected",
-            "rejection_reason": reason,
-            "step_results": state["step_results"] + [
-                f"Step {step['step']} ({step['agent']}): REJECTED — {reason}"
-            ],
-            "current_step": current_step + 1,  # skip this step
-        }
+    except Exception:
+        pass
 
-    ls_client.create_run(
-        id=uuid.uuid4(),
-        name="HITL Decision",
-        run_type="tool",
-        inputs={"step": step},
-        outputs={"decision": "approved"},
-        project_name=os.getenv("LANGCHAIN_PROJECT"),
-    )
-    return {"hitl_decision": "approved"}
+    # ── Key fix: explicitly set decision in state ─────
+    return {
+        "hitl_decision": "approved",
+        "pending_tool":  step["agent"],
+        "pending_args":  step,
+    }
 
+
+def after_hitl(state: OrchestratorState):
+    """Route after HITL decision."""
+    decision     = state.get("hitl_decision", "")
+    current_step = state.get("current_step", 0)
+    plan         = state.get("plan", [])
+
+    print(f"[after_hitl] decision={decision} current_step={current_step}")
+
+    if decision == "approved":
+        return "execute"
+
+    # Rejected — current_step already incremented in hitl_node
+    if current_step >= len(plan):
+        return "synthesize"
+
+    return "route"
 
 @traceable(name="Orchestrator - Synthesize")
 def synthesize_node(state: OrchestratorState):
@@ -281,27 +317,21 @@ def route_next_step(state: OrchestratorState):
     plan         = state["plan"]
     current_step = state["current_step"]
 
-    # All steps done → synthesize
+    print(f"[route] current_step={current_step} plan_len={len(plan)}")
+
     if current_step >= len(plan):
+        print(f"[route] → synthesize")
         return "synthesize"
 
     step = plan[current_step]
+    print(f"[route] → next step: {step['agent']} requires_approval={step.get('requires_approval')}")
 
-    # Needs approval → HITL first
     if step.get("requires_approval"):
         return "hitl"
-
-    # Safe step → execute directly
     return "execute"
 
 
-def after_hitl(state: OrchestratorState):
-    if state.get("hitl_decision") == "approved":
-        return "execute"
-    # Rejected — step already skipped in hitl_node, check if more steps
-    if state["current_step"] >= len(state["plan"]):
-        return "synthesize"
-    return "route"    # check next step
+
 
 
 # ─────────────────────────────────────────
